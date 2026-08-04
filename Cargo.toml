@@ -1,0 +1,9 @@
+[workspace]
+resolver = "3"
+members = [
+  "services/enrichment",
+  "services/normalization",
+  "services/risk-scoring",
+  "services/bot-detection",
+  "services/reputation",
+]

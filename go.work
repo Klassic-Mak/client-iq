@@ -1,0 +1,10 @@
+go 1.22
+
+use (
+  ./services/gateway
+  ./services/ingestion
+  ./services/rules-engine
+  ./services/realtime-gateway
+  ./services/dashboard-api
+  ./services/alerting
+)

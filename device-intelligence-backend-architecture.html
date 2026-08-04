@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Device Intelligence Platform — Backend Architecture</title>
+<style>
+  :root{
+    --bg:#0b0d10; --card:#12151a; --card2:#171b21; --border:#242a33; --border2:#2f3742;
+    --text:#e6e8eb; --sub:#9aa4b2; --muted:#6b7484;
+    --amber:#EF9F27;
+  }
+  *{box-sizing:border-box;}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;margin:0;padding:40px 24px 80px;line-height:1.55;}
+  .wrap{max-width:1180px;margin:0 auto;}
+  h1{font-size:24px;font-weight:600;margin:0 0 6px;}
+  .subtitle{color:var(--sub);font-size:14px;margin:0 0 36px;}
+  h2{font-size:17px;font-weight:600;margin:48px 0 16px;border-bottom:1px solid var(--border);padding-bottom:10px;}
+  h3{font-size:14px;font-weight:600;margin:0 0 10px;color:var(--text);}
+  p{color:var(--sub);font-size:13.5px;}
+  code{background:#1c2128;border:1px solid var(--border);padding:1px 6px;border-radius:4px;font-size:12.5px;color:#c9d1d9;}
+
+  .tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.03em;padding:2px 7px;border-radius:4px;text-transform:uppercase;}
+  .tag-go{background:rgba(0,173,216,.15);color:#5fd3ee;border:1px solid rgba(0,173,216,.4);}
+  .tag-rust{background:rgba(222,114,40,.15);color:#f0975a;border:1px solid rgba(222,114,40,.4);}
+  .tag-db{background:rgba(76,175,80,.15);color:#8fd48f;border:1px solid rgba(76,175,80,.4);}
+
+  .pipeline{display:flex;flex-direction:column;align-items:center;gap:0;margin:20px 0 8px;}
+  .row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;width:100%;}
+  .arrow{color:var(--muted);font-size:13px;margin:6px 0;text-align:center;}
+  .box{background:var(--card);border:1px solid var(--border2);border-radius:10px;padding:12px 16px;min-width:150px;max-width:220px;text-align:center;}
+  .box .name{font-size:13px;font-weight:600;margin-bottom:3px;}
+  .box .desc{font-size:11px;color:var(--muted);line-height:1.4;}
+  .box.rust{border-color:rgba(222,114,40,.5);}
+  .box.go{border-color:rgba(0,173,216,.5);}
+  .box.infra{border-color:rgba(154,164,178,.4);background:var(--card2);}
+  .box.db{border-color:rgba(76,175,80,.5);}
+  .sync-link{display:flex;flex-direction:column;align-items:center;gap:2px;}
+  .sync-link .lbl{font-size:10.5px;color:var(--amber);}
+
+  .kafka-band{width:100%;background:linear-gradient(90deg,rgba(154,164,178,.06),rgba(154,164,178,.12),rgba(154,164,178,.06));border:1px dashed var(--border2);border-radius:10px;padding:14px 20px;margin:10px 0;text-align:center;}
+  .kafka-band .kname{font-size:13px;font-weight:600;}
+  .kafka-band .topics{font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.01em;}
+
+  table{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:12.5px;}
+  th{text-align:left;color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.03em;padding:8px 10px;border-bottom:1px solid var(--border2);}
+  td{padding:9px 10px;border-bottom:1px solid var(--border);color:var(--sub);vertical-align:top;}
+  tr:hover td{background:rgba(255,255,255,.015);}
+  td.name{color:var(--text);font-weight:500;white-space:nowrap;}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px;}
+  @media(max-width:800px){.grid2{grid-template-columns:1fr;}}
+
+  ol.flow{color:var(--sub);font-size:13px;padding-left:20px;}
+  ol.flow li{margin-bottom:8px;}
+  ol.flow b{color:var(--text);}
+
+  .callout{background:var(--card2);border-left:3px solid var(--amber);border-radius:0 8px 8px 0;padding:10px 14px;font-size:12.5px;color:var(--sub);margin:14px 0;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Device intelligence platform — backend architecture</h1>
+  <p class="subtitle">Event-driven microservices on Rust + Go, gRPC for synchronous calls, Kafka for the intelligence pipeline, MongoDB as the primary datastore.</p>
+
+  <h2>1. System overview</h2>
+  <div class="pipeline">
+
+    <div class="row">
+      <div class="box infra"><div class="name">Browser / mobile SDK</div><div class="desc">FingerprintJS core + telemetry agent</div></div>
+    </div>
+    <div class="arrow">↓ gRPC-Web / HTTPS (protobuf)</div>
+
+    <div class="row">
+      <div class="box go"><div class="name">API gateway <span class="tag tag-go">Go</span></div><div class="desc">TLS, authN/Z, rate limiting, request validation, REST↔gRPC translation</div></div>
+    </div>
+    <div class="arrow">↓ internal gRPC</div>
+
+    <div class="row">
+      <div class="box go"><div class="name">Ingestion service <span class="tag tag-go">Go</span></div><div class="desc">Schema validation, idempotency key check, dedupe (Redis)</div></div>
+    </div>
+    <div class="arrow">↓ produce (async, at-least-once)</div>
+
+    <div class="kafka-band">
+      <div class="kname">Kafka cluster (3+ brokers, Confluent Schema Registry, protobuf)</div>
+      <div class="topics"><code>fingerprint.raw</code> → <code>device.enriched</code> → <code>device.normalized</code> → <code>device.scored</code> → <code>reputation.updated</code> → <code>alerts.highrisk</code> · DLQ per topic</div>
+    </div>
+    <div class="arrow">↓ consumer groups</div>
+
+    <div class="row">
+      <div class="box rust"><div class="name">Enrichment service <span class="tag tag-rust">Rust</span></div><div class="desc">GeoIP/ASN, page context, UA parsing</div></div>
+      <div class="box rust"><div class="name">Normalization service <span class="tag tag-rust">Rust</span></div><div class="desc">Canonical schema, timezone/locale normalize</div></div>
+    </div>
+    <div class="arrow">↓</div>
+
+    <div class="row">
+      <div class="box rust"><div class="name">Risk scoring engine <span class="tag tag-rust">Rust</span></div><div class="desc">Composite risk score, weighted signal fusion</div></div>
+    </div>
+
+    <div class="row" style="margin-top:6px;">
+      <div class="sync-link">
+        <span class="lbl">sync gRPC ↘</span>
+        <div class="box go" style="min-width:130px;"><div class="name">Rules engine <span class="tag tag-go">Go</span></div><div class="desc">Hot-reloadable fraud rules (velocity, blocklist, VPN)</div></div>
+      </div>
+      <div class="sync-link">
+        <span class="lbl">sync gRPC ↙</span>
+        <div class="box rust" style="min-width:130px;"><div class="name">Bot detection <span class="tag tag-rust">Rust</span></div><div class="desc">ONNX inference: headless/automation detection</div></div>
+      </div>
+    </div>
+
+    <div class="arrow">↓ produce <code style="font-size:11px;">device.scored</code></div>
+
+    <div class="row">
+      <div class="box rust"><div class="name">Device reputation service <span class="tag tag-rust">Rust</span></div><div class="desc">Trust score, device history/timeline writer</div></div>
+    </div>
+    <div class="arrow">↓ produce <code style="font-size:11px;">reputation.updated</code> / <code style="font-size:11px;">alerts.highrisk</code></div>
+
+    <div class="row">
+      <div class="box go"><div class="name">Realtime gateway <span class="tag tag-go">Go</span></div><div class="desc">Kafka consumer → WebSocket/SSE fan-out</div></div>
+      <div class="box go"><div class="name">Alerting service <span class="tag tag-go">Go</span></div><div class="desc">Webhook/Slack/email on high-risk events</div></div>
+    </div>
+    <div class="arrow">↓</div>
+
+    <div class="row">
+      <div class="box infra"><div class="name">Live dashboard (frontend)</div><div class="desc">Visitor feed, device profile, blocklist mgmt</div></div>
+    </div>
+
+  </div>
+
+  <div class="callout">
+    <b style="color:var(--text);">Design split:</b> Go owns the request/response edge (gateway, ingestion, rules config, WebSocket fan-out, alerting) where developer velocity and I/O concurrency matter. Rust owns the hot path inside the Kafka pipeline (enrichment, normalization, risk scoring, bot detection, reputation) where per-event latency and CPU-bound ML inference matter.
+  </div>
+
+  <h2>2. Service inventory</h2>
+  <table>
+    <tr><th>Service</th><th>Lang</th><th>Type</th><th>Protocol in/out</th><th>Responsibility</th></tr>
+    <tr><td class="name">API gateway</td><td><span class="tag tag-go">Go</span></td><td>Edge</td><td>HTTPS/gRPC-Web in → gRPC out</td><td>TLS termination, JWT/API-key auth, per-key rate limiting, request schema validation, REST-to-gRPC translation for legacy clients</td></tr>
+    <tr><td class="name">Ingestion service</td><td><span class="tag tag-go">Go</span></td><td>gRPC server</td><td>gRPC in → Kafka producer</td><td>Payload validation, idempotency-key dedupe via Redis, protobuf serialization, publish to <code>fingerprint.raw</code></td></tr>
+    <tr><td class="name">Enrichment service</td><td><span class="tag tag-rust">Rust</span></td><td>Kafka consumer/producer</td><td>gRPC to GeoIP/ASN provider</td><td>IP → geo/ASN lookup, page/referrer context, user-agent parsing, VPN/proxy IP-range tagging</td></tr>
+    <tr><td class="name">Normalization service</td><td><span class="tag tag-rust">Rust</span></td><td>Kafka consumer/producer</td><td>—</td><td>Canonical device schema regardless of browser/OS quirks; timezone, locale, screen-metric standardization</td></tr>
+    <tr><td class="name">Risk scoring engine</td><td><span class="tag tag-rust">Rust</span></td><td>Kafka consumer/producer</td><td>gRPC calls to Rules Engine + Bot Detection</td><td>Combines rule hits, bot-detection score, device reputation, and velocity signals into one weighted risk score (0–100)</td></tr>
+    <tr><td class="name">Rules engine</td><td><span class="tag tag-go">Go</span></td><td>gRPC server</td><td>gRPC</td><td>Configurable, hot-reloadable fraud rules (velocity thresholds, IP/ASN blocklists, known-VPN ranges); config in MongoDB, hot-reloaded via change streams</td></tr>
+    <tr><td class="name">Bot / automation detection</td><td><span class="tag tag-rust">Rust</span></td><td>gRPC server</td><td>gRPC</td><td>ONNX Runtime inference for headless-browser and automation signatures; feature vector built from fingerprint entropy</td></tr>
+    <tr><td class="name">Device reputation service</td><td><span class="tag tag-rust">Rust</span></td><td>Kafka consumer/producer</td><td>writes MongoDB + Redis</td><td>Maintains trust score, fingerprint timeline, device history; publishes <code>reputation.updated</code> and <code>alerts.highrisk</code></td></tr>
+    <tr><td class="name">Realtime gateway</td><td><span class="tag tag-go">Go</span></td><td>Kafka consumer → WS server</td><td>WebSocket/SSE</td><td>Fan-out of scored/reputation events to connected dashboard clients; no polling</td></tr>
+    <tr><td class="name">Dashboard API</td><td><span class="tag tag-go">Go</span></td><td>gRPC-gateway (REST/GraphQL)</td><td>gRPC internal, REST external</td><td>Historical queries, visitor history, blocklist management, session-replay hooks</td></tr>
+    <tr><td class="name">Alerting service</td><td><span class="tag tag-go">Go</span></td><td>Kafka consumer</td><td>outbound webhooks</td><td>Consumes <code>alerts.highrisk</code>, dispatches Slack/email/webhook notifications with backoff + dedupe</td></tr>
+  </table>
+
+  <h2>3. Data stores</h2>
+  <table>
+    <tr><th>Store</th><th>Used by</th><th>Purpose</th></tr>
+    <tr><td class="name"><span class="tag tag-db">MongoDB</span></td><td>Reputation, Rules Engine, Dashboard API, Ingestion</td><td>Device profiles, reputation scores, rule configs, blocklists, fingerprint timeline (time-series collections) — primary datastore</td></tr>
+    <tr><td class="name"><span class="tag tag-db">Redis</span></td><td>Ingestion, Gateway, Reputation</td><td>Idempotency keys, rate-limit counters, hot device-score cache (sub-ms reads)</td></tr>
+    <tr><td class="name"><span class="tag tag-db">S3 / MinIO</span></td><td>Ingestion (async archiver)</td><td>Cold storage of raw payloads for compliance/replay/audit</td></tr>
+  </table>
+  <p>Device profiles and reputation live in a <code>devices</code> collection keyed by <code>visitorId</code>, sharded on that key for write scale. Fingerprint history uses a MongoDB time-series collection (<code>timeField: timestamp</code>, <code>metaField: visitorId</code>). Rule configs and blocklists are small, frequently-read collections cached in Redis and invalidated via MongoDB change streams, which also drive the Rules Engine's hot-reload.</p>
+
+  <h2>4. Cross-cutting infrastructure</h2>
+  <div class="grid2">
+    <div>
+      <h3>Service mesh &amp; discovery</h3>
+      <p>Envoy sidecars for gRPC load balancing, retries, and mTLS between all internal services. Consul for service discovery.</p>
+    </div>
+    <div>
+      <h3>Schema &amp; contracts</h3>
+      <p>All gRPC and Kafka payloads defined in <code>.proto</code> files managed with Buf, versioned in a shared <code>proto/</code> repo, enforced via Confluent Schema Registry on the Kafka side.</p>
+    </div>
+    <div>
+      <h3>Observability</h3>
+      <p>OpenTelemetry tracing propagated across gRPC and Kafka headers → Jaeger. Prometheus + Grafana for metrics (consumer lag, gRPC p99, risk-score distribution). Loki/ELK for structured logs.</p>
+    </div>
+    <div>
+      <h3>Resilience</h3>
+      <p>Per-topic dead-letter queues, circuit breakers (via Envoy) on all sync gRPC calls (Rules Engine, Bot Detection), exactly-once producer config on Risk Scoring writes, graceful backpressure via consumer-group lag alerts.</p>
+    </div>
+  </div>
+
+  <h2>5. Event flow — a single fingerprint request</h2>
+  <ol class="flow">
+    <li><b>SDK</b> collects fingerprint components + telemetry, sends via gRPC-Web to the <b>API gateway</b>.</li>
+    <li><b>Gateway</b> authenticates the API key, rate-limits, forwards over internal gRPC to <b>Ingestion</b>.</li>
+    <li><b>Ingestion</b> validates against the protobuf schema, checks Redis for a duplicate idempotency key, and publishes to <code>fingerprint.raw</code>.</li>
+    <li><b>Enrichment</b> and <b>Normalization</b> consume in sequence, attaching geo/ASN/context data and producing a canonical <code>device.normalized</code> event.</li>
+    <li><b>Risk Scoring Engine</b> consumes it, makes synchronous gRPC calls to <b>Rules Engine</b> and <b>Bot Detection</b>, fuses the signals into a single score, and publishes <code>device.scored</code>.</li>
+    <li><b>Device Reputation</b> consumes the score, updates MongoDB and Redis, and — if the score crosses a threshold — publishes to <code>alerts.highrisk</code>.</li>
+    <li><b>Realtime Gateway</b> pushes the update over WebSocket to any open dashboard session; <b>Alerting</b> fires a webhook in parallel.</li>
+  </ol>
+
+  <h2>6. Why this split (talking points)</h2>
+  <p>Go for anything I/O-bound and developer-facing (gateway, config APIs, WebSocket fan-out) keeps iteration fast and the goroutine model handles thousands of concurrent connections cheaply. Rust sits on the CPU-bound hot path — enrichment parsing, ML inference for bot detection, and the risk-scoring fusion — where allocation-free, predictable-latency code matters at fingerprint volume. Kafka decouples the pipeline stages so any one service (e.g. bot detection retraining a model) can be redeployed without blocking ingestion, and gRPC is reserved for the calls that must be synchronous — rule evaluation and bot-score lookup inside the scoring path. MongoDB's document model fits the naturally variable device-profile shape (different browsers surface different fingerprint fields) better than a fixed relational schema, and its time-series collections cover the fingerprint-history/telemetry workload without a separate analytics store.</p>
+
+</div>
+</body>
+</html>
